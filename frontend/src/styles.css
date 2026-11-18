@@ -73,6 +73,16 @@ select {
   font: inherit;
 }
 
+.input-with-unit {
+  display: flex;
+  gap: 6px;
+}
+
+.input-with-unit input {
+  flex: 1;
+  min-width: 0;
+}
+
 input:disabled {
   background: #f0f0f0;
   color: #888;

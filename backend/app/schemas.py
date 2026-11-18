@@ -28,6 +28,8 @@ class ScenarioParams(BaseModel):
     source_level: int = Field(135, description="dB")
     ambient_level: int = Field(70, description="dB")
     range_m: int = Field(5000, gt=0, description="Ray length in metres")
+    # Only changes how the plots show range; range_m above is always metres.
+    range_unit: Literal["m", "nmi"] = Field("m", description="Plot range unit: metres or nautical miles")
 
     mode: Literal["standard", "ranges", "depths", "sweep_depth", "sweep_bearing"] = "standard"
     # "bellhop" = Porter's original Fortran BELLHOP; "fast" = bellhopcxx, its C++ port.
@@ -106,7 +108,7 @@ class RunResponse(BaseModel):
     warnings: List[str] = []
     receiver_spacing_m: Optional[float] = None
     sweep_frames: List[SweepFrame] = []
-    # What the frames step through, for the player's labels: e.g. "Source depth", "m".
+    # What the frames step through, e.g. "Source depth", "m".
     sweep_axis: Optional[str] = None
     sweep_unit: Optional[str] = None
 

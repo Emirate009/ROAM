@@ -23,6 +23,22 @@ from scipy.ndimage import uniform_filter1d
 
 DPI = 110
 
+METRES_PER_NMI = 1852.0
+
+# Units the range plots can show range in. The model works in metres
+# throughout; these only rescale the axis and the ranges quoted on the plot.
+# unit -> (metres per unit, label, decimals when quoting a range)
+RANGE_UNITS = {
+    "m": (1.0, "m", 1),
+    "nmi": (METRES_PER_NMI, "NM", 2),
+}
+
+
+def range_text(metres, unit="m"):
+    """A range for a title or legend, in the given unit: '4321.5 m', '2.33 NM'."""
+    per_unit, label, decimals = RANGE_UNITS[unit]
+    return f"{metres / per_unit:.{decimals}f} {label}"
+
 
 def _encode(fig, title, tight=True):
     """
@@ -139,12 +155,16 @@ def _add_bearing_inset(ax, track):
     )
 
 
-def transmission_loss_figure(title, tl, bathy_range, bathy_depth, source_depth, receiver_depth, dist_km, tight=True, track=None):
-    """TL heatmap over range and depth. track adds a top-down inset of the slice (see _add_bearing_inset)."""
+def transmission_loss_figure(title, tl, bathy_range, bathy_depth, source_depth, receiver_depth, dist_km, tight=True, track=None, range_unit="m"):
+    """TL heatmap over range and depth, with range shown in range_unit (see RANGE_UNITS).
+
+    track adds a top-down inset of the slice (see _add_bearing_inset).
+    """
     fig, ax = plt.subplots(figsize=(12, 6))
 
+    per_unit, unit_label, _ = RANGE_UNITS[range_unit]
     deepest_model_depth = int(np.ceil(max(bathy_depth) + 1))
-    range_m = dist_km * 1000.0
+    max_range = dist_km * 1000.0 / per_unit
 
     image = ax.imshow(
         tl,
@@ -152,15 +172,15 @@ def transmission_loss_figure(title, tl, bathy_range, bathy_depth, source_depth, 
         vmax=90,
         cmap="jet_r",
         aspect="auto",
-        extent=[0, range_m, deepest_model_depth, 0],
+        extent=[0, max_range, deepest_model_depth, 0],
     )
-    ax.fill_between(bathy_range, bathy_depth, deepest_model_depth, color="0.4")
+    ax.fill_between(np.asarray(bathy_range) / per_unit, bathy_depth, deepest_model_depth, color="0.4")
     fig.colorbar(image, ax=ax, label="Transmission loss (dB)")
     ax.axhline(y=receiver_depth, color="black", linestyle="--", linewidth=0.5, label="Receiver")
     ax.plot(0, source_depth, marker=">", markersize=10, color="k", clip_on=False, label="Source")
-    ax.set_xlim(0, range_m)
+    ax.set_xlim(0, max_range)
     ax.set_ylim(deepest_model_depth, 0)
-    ax.set_xlabel("Range (m)")
+    ax.set_xlabel(f"Range ({unit_label})")
     ax.set_ylabel("Depth (m)")
     ax.set_title(title)
     ax.legend(loc="lower right")
@@ -181,13 +201,14 @@ def ssp_figure(ssp_depth, ssp_speed, label):
     ax.grid(alpha=0.3)
     return _encode(fig, f"SSP: {label}")
 
-
-def tl_slice_figure(tl, receiver_depth, receiver_depth_step, raylength_m, source_level, ambient_level, frequency, ylim=None, tight=True, track=None):
+def tl_slice_figure(tl, receiver_depth, receiver_depth_step, raylength_m, source_level, ambient_level, frequency, ylim=None, tight=True, track=None, range_unit="m"):
     """TL versus range at one receiver depth, with the figure-of-merit line.
 
-    ylim fixes the TL axis, so a sweep's slices share one scale. track adds a
-    top-down inset of the slice (see _add_bearing_inset).
+    Range is shown in range_unit (see RANGE_UNITS); the smoothing works in
+    metres either way. ylim fixes the TL axis, so a sweep's slices share one
+    scale. track adds a top-down inset of the slice (see _add_bearing_inset).
     """
+    per_unit, unit_label, _ = RANGE_UNITS[range_unit]
     row = int(round(receiver_depth / receiver_depth_step))
     row = max(0, min(row, tl.shape[0] - 1))
 
@@ -226,12 +247,16 @@ def tl_slice_figure(tl, receiver_depth, receiver_depth_step, raylength_m, source
         if len(smoothed_indices) else 0
     )
 
-    ax.plot(slice_x, tl_db, label="Transmission Loss")
-    ax.plot(slice_x, smoothed_tl, label=f"Smoothed Transmission Loss", color="orange")
-    ax.plot([0, raylength_m], [fom, fom], color="red", label=f"Figure of Merit: {fom:.1f} dB")
-    ax.plot([smoothed_range], [fom], 'ro', markersize=6, label=f"Detectable Range: {smoothed_range:.1f} m")
+    plot_x = slice_x / per_unit
+    ax.plot(plot_x, tl_db, label="Transmission Loss")
+    ax.plot(plot_x, smoothed_tl, label=f"Smoothed Transmission Loss", color="orange")
+    ax.plot([0, raylength_m / per_unit], [fom, fom], color="red", label=f"Figure of Merit: {fom:.1f} dB")
+    ax.plot(
+        [smoothed_range / per_unit], [fom], 'ro', markersize=6,
+        label=f"Detectable Range: {range_text(smoothed_range, range_unit)}",
+    )
 
-    ax.set_xlabel("Range (m)")
+    ax.set_xlabel(f"Range ({unit_label})")
     ax.set_ylabel("Transmission loss (dB)")
     ax.set_title(f"TL at {receiver_depth} metres and {frequency} Hz")
     ax.legend(loc="lower left")

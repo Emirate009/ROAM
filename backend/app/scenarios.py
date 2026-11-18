@@ -135,6 +135,7 @@ def run_standard(params, ssp_file, progress):
             params.receiver_depth,
             run["dist_km"],
             track=_track(params),
+            range_unit=params.range_unit,
         ),
         plots.tl_slice_figure(
             tl,
@@ -145,6 +146,7 @@ def run_standard(params, ssp_file, progress):
             params.ambient_level,
             params.frequency,
             track=_track(params),
+            range_unit=params.range_unit,
         ),
         plots.ssp_figure(ssp_depth, ssp_speed, str(ssp_file)),
     ]
@@ -158,6 +160,15 @@ def run_standard(params, ssp_file, progress):
     }
 
 
+def _offset_label(offset_m, range_unit):
+    """Title suffix for a source moved offset_m along track: '', ' +5km' or ' +2.7 NM'."""
+    if offset_m == 0:
+        return ""
+    if range_unit == "nmi":
+        return f" +{offset_m / plots.METRES_PER_NMI:.1f} NM"
+    return f" +{offset_m / 1000:g}km"
+
+
 def run_ranges(params, ssp_file, progress):
     """Same bearing and depth, source stepped 0 / +1 km / +2 km along track."""
     bearing = compass_to_math_bearing(params.bearing)
@@ -167,8 +178,9 @@ def run_ranges(params, ssp_file, progress):
     warnings = []
 
     x, y = _source_metres(params)
-    offsets = ((0, ""), (5000, " +5km"), (10000, " +10km"))
-    for index, (offset_m, label) in enumerate(offsets, start=1):
+    offsets = (0, 5000, 10000)
+    for index, offset_m in enumerate(offsets, start=1):
+        label = _offset_label(offset_m, params.range_unit)
         run_label = f"Run {index}/{len(offsets)}: "
         start_x, start_y, _ = calculate_terminus_points(
             x, y, bearing, offset_m, kind="PCS"
@@ -198,6 +210,7 @@ def run_ranges(params, ssp_file, progress):
                 params.receiver_depth,
                 run["dist_km"],
                 track=_track(params, start=(start_x, start_y)),
+                range_unit=params.range_unit,
             )
         )
         diagnostics.append(run["diagnostics"])
@@ -245,6 +258,7 @@ def run_depths(params, ssp_file, progress):
                 params.receiver_depth,
                 run["dist_km"],
                 track=_track(params),
+                range_unit=params.range_unit,
             )
         )
         diagnostics.append(run["diagnostics"])
@@ -343,6 +357,7 @@ def run_depth_sweep(params, ssp_file, progress):
                 dist_km,
                 tight=False,
                 track=_track(params),
+                range_unit=params.range_unit,
             ),
             "tl_slice": plots.tl_slice_figure(
                 tl,
@@ -355,6 +370,7 @@ def run_depth_sweep(params, ssp_file, progress):
                 ylim=slice_ylim,
                 tight=False,
                 track=_track(params),
+                range_unit=params.range_unit,
             ),
         })
 
@@ -448,6 +464,7 @@ def run_bearing_sweep(params, ssp_file, progress):
                 run["dist_km"],
                 tight=False,
                 track=_track(params, bearing=float(compass)),
+                range_unit=params.range_unit,
             ),
             "tl_slice": plots.tl_slice_figure(
                 run["tl"],
@@ -460,6 +477,7 @@ def run_bearing_sweep(params, ssp_file, progress):
                 ylim=slice_ylim,
                 tight=False,
                 track=_track(params, bearing=float(compass)),
+                range_unit=params.range_unit,
             ),
         })
 

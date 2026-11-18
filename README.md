@@ -125,7 +125,8 @@ npm run dev
    - Frequency (Hz)
    - Source depth and receiver depth (m)
    - Source level and ambient noise level (dB)
-   - Range (m): how far the model runs along the bearing
+   - Range: how far the model runs along the bearing, in metres or nautical
+     miles (NM). The range plots use the same unit.
 3. **Choose a sound speed profile (SSP)** in one of three ways:
    - **SSP date** (`yyyymmdd`): uses the archived CTD cast in `ssp/ctd/` closest
      to that date. If none is within 14 days, it uses a cast from the same month.
@@ -180,11 +181,15 @@ Example `POST /api/run` body:
 {
   "lat": 49.16317, "lon": -127.42809, "bearing": 90,
   "frequency": 500, "source_depth": 200, "receiver_depth": 200,
-  "source_level": 125, "ambient_level": 70, "range_m": 5000,
+  "source_level": 125, "ambient_level": 70,
+  "range_m": 5000, "range_unit": "m",
   "mode": "standard",
   "use_current_ssp": false, "ssp_date": "20250211"
 }
 ```
+
+`range_m` is always in metres. `range_unit` (`"m"` or `"nmi"`) only sets
+the unit the range plots are labelled in.
 
 Interactive API docs are at `http://localhost:8000/docs` while the backend is
 running.
