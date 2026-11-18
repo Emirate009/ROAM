@@ -7,6 +7,16 @@ from typing import Any, List, Literal, Optional
 from pydantic import BaseModel, Field, model_validator
 
 
+SWEEP_MODES = ("sweep_depth", "sweep_bearing")
+
+
+class SweepSpec(BaseModel):
+    """The swept quantity's range: source depth in metres, or bearing in degrees."""
+    min: float
+    max: float
+    count: int = Field(10, ge=2, le=50, description="Number of values in the sweep")
+
+
 class ScenarioParams(BaseModel):
     lat: float = Field(..., ge=-90, le=90, description="Source latitude, degrees")
     lon: float = Field(..., ge=-180, le=180, description="Source longitude, degrees")
@@ -19,16 +29,12 @@ class ScenarioParams(BaseModel):
     ambient_level: int = Field(70, description="dB")
     range_m: int = Field(5000, gt=0, description="Ray length in metres")
 
-    mode: Literal["standard", "ranges", "depths", "sweep"] = "standard"
+    mode: Literal["standard", "ranges", "depths", "sweep_depth", "sweep_bearing"] = "standard"
     # "bellhop" = Porter's original Fortran BELLHOP; "fast" = bellhopcxx, its C++ port.
     engine: Literal["bellhop", "fast"] = "bellhop"
 
-    # Depth sweep: Bellhop runs once with every source depth in this range.
-    # A source at exactly 0 m is cancelled by the pressure-release surface, so
-    # Bellhop returns no field for it.
-    sweep_min_depth: float = Field(100, gt=0, description="Shallowest sweep source depth, metres")
-    sweep_max_depth: float = Field(450, gt=0, description="Deepest sweep source depth, metres")
-    sweep_count: int = Field(10, ge=2, le=50, description="Number of sweep source depths")
+    # Required by the sweep modes; its limits depend on the mode (see _check_sweep).
+    sweep: Optional[SweepSpec] = None
 
     use_current_ssp: bool = False
     ssp_date: Optional[str] = Field("20230619", description="yyyymmdd")
@@ -53,8 +59,28 @@ class ScenarioParams(BaseModel):
             # it here so the error is legible instead.
             raise ValueError("depth_data must be strictly increasing.")
 
-        if self.mode == "sweep" and self.sweep_max_depth <= self.sweep_min_depth:
-            raise ValueError("sweep_max_depth must be greater than sweep_min_depth.")
+        return self
+
+    @model_validator(mode="after")
+    def _check_sweep(self):
+        if self.mode not in SWEEP_MODES:
+            return self
+        if self.sweep is None:
+            raise ValueError(f"sweep is required when mode is {self.mode}.")
+
+        low, high = self.sweep.min, self.sweep.max
+        if self.mode == "sweep_depth":
+            # A source at exactly 0 m is cancelled by the pressure-release
+            # surface, so Bellhop returns no field for it.
+            if low <= 0:
+                raise ValueError("The shallowest sweep depth must be greater than 0 m.")
+            if high <= low:
+                raise ValueError("The deepest sweep depth must be greater than the shallowest.")
+        else:
+            if not (0 <= low <= 360 and 0 <= high <= 360):
+                raise ValueError("Sweep bearings must be between 0 and 360 degrees.")
+            if low == high:
+                raise ValueError("The first and last sweep bearings must differ.")
 
         return self
 
@@ -65,8 +91,8 @@ class Figure(BaseModel):
 
 
 class SweepFrame(BaseModel):
-    """One source depth of a depth sweep: its TL heatmap and TL-versus-range slice."""
-    depth: float
+    """One value of a sweep: its TL heatmap and TL-versus-range slice."""
+    value: float
     tl: Figure
     tl_slice: Figure
 
@@ -80,6 +106,9 @@ class RunResponse(BaseModel):
     warnings: List[str] = []
     receiver_spacing_m: Optional[float] = None
     sweep_frames: List[SweepFrame] = []
+    # What the frames step through, for the player's labels: e.g. "Source depth", "m".
+    sweep_axis: Optional[str] = None
+    sweep_unit: Optional[str] = None
 
 
 class ArrayPreset(BaseModel):

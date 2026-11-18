@@ -222,4 +222,6 @@ async def run_scenario(params: ScenarioParams):
         warnings=result.get("warnings", []),
         receiver_spacing_m=result.get("receiver_spacing_m"),
         sweep_frames=result.get("sweep_frames", []),
+        sweep_axis=result.get("sweep_axis"),
+        sweep_unit=result.get("sweep_unit"),
     )

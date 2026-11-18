@@ -11,10 +11,13 @@ function isTyping(target) {
 }
 
 /**
- * Step through a depth sweep's precomputed frames. Every frame is already in
- * the response, so switching depth never calls the backend.
+ * Step through a sweep's precomputed frames. Every frame is already in the
+ * response, so switching frame never calls the backend.
+ *
+ * axis and unit name what the frames step through, e.g. "Source depth" and
+ * "m", or "Bearing" and "°".
  */
-export default function DepthSweep({ frames }) {
+export default function SweepPlayer({ frames, axis = 'Value', unit = '' }) {
   const [index, setIndex] = useState(0)
   const [ready, setReady] = useState(false)
   const [playing, setPlaying] = useState(false)
@@ -24,8 +27,10 @@ export default function DepthSweep({ frames }) {
   const [videoStatus, setVideoStatus] = useState('')
   const canRecord = canExportVideo()
   const last = frames.length - 1
+  // "Source depth 100 m", "Bearing 30°"
+  const caption = (value) => `${axis} ${value}${unit === '°' ? '' : ' '}${unit}`
 
-  // Decode every image up front so the first visit to a depth doesn't flash.
+  // Decode every image up front so the first visit to a frame doesn't flash.
   useEffect(() => {
     let cancelled = false
     setIndex(0)
@@ -46,7 +51,7 @@ export default function DepthSweep({ frames }) {
     }
   }, [frames])
 
-  // Down arrow = deeper source, up arrow = shallower.
+  // Down arrow = next frame, up arrow = previous.
   useEffect(() => {
     function onKeyDown(event) {
       if (isTyping(event.target)) return
@@ -62,7 +67,7 @@ export default function DepthSweep({ frames }) {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [last])
 
-  // Play steps down to the deepest frame, then stops.
+  // Play steps to the last frame, then stops.
   useEffect(() => {
     if (!playing) return undefined
     const timer = setInterval(() => {
@@ -95,11 +100,13 @@ export default function DepthSweep({ frames }) {
       const { blob, extension } = await recordSweepVideo(frames, {
         frameMs: PLAY_INTERVAL_MS / speed,
         contents: videoContents,
+        caption,
         onProgress: (i, n) => setVideoStatus(`Encoding frame ${i} / ${n}…`),
       })
-      const first = frames[0].depth
-      const lastDepth = frames[last].depth
-      downloadBlob(blob, `depth-sweep_${first}-${lastDepth}m_${videoContents}_${speed}x.${extension}`)
+      // e.g. depth-sweep_100-450m_both_1x.mp4, bearing-sweep_0-330deg_both_1x.mp4
+      const name = axis.toLowerCase().split(' ').pop()
+      const span = `${frames[0].value}-${frames[last].value}${unit === '°' ? 'deg' : unit}`
+      downloadBlob(blob, `${name}-sweep_${span}_${videoContents}_${speed}x.${extension}`)
       setVideoStatus(
         extension === 'webm'
           ? "My browser can't make MP4, so the video was saved as WebM, which plays in Chrome or VLC but not QuickTime or PowerPoint. Export from Chrome or Safari for an MP4."
@@ -117,10 +124,10 @@ export default function DepthSweep({ frames }) {
   return (
     <section className="sweep">
       <div className="sweep-controls">
-        <button type="button" onClick={() => setIndex((i) => Math.max(i - 1, 0))} disabled={!ready || index === 0} aria-label="Shallower source">
+        <button type="button" onClick={() => setIndex((i) => Math.max(i - 1, 0))} disabled={!ready || index === 0} aria-label="Previous">
           ▲
         </button>
-        <button type="button" onClick={() => setIndex((i) => Math.min(i + 1, last))} disabled={!ready || index === last} aria-label="Deeper source">
+        <button type="button" onClick={() => setIndex((i) => Math.min(i + 1, last))} disabled={!ready || index === last} aria-label="Next">
           ▼
         </button>
         <button type="button" onClick={togglePlay} disabled={!ready}>
@@ -136,13 +143,13 @@ export default function DepthSweep({ frames }) {
           value={index}
           disabled={!ready}
           onChange={(e) => setIndex(Number(e.target.value))}
-          aria-label="Source depth"
+          aria-label={axis}
         />
         <span className="sweep-label">
-          {ready ? `Source depth ${frame.depth} m (${index + 1} / ${frames.length})` : 'Loading frames…'}
+          {ready ? `${caption(frame.value)} (${index + 1} / ${frames.length})` : 'Loading frames…'}
         </span>
       </div>
-      <p className="hint">Use the ↑ / ↓ arrow keys to move the source.</p>
+      <p className="hint">Use the ↑ / ↓ arrow keys to step through the sweep.</p>
 
       <div className="sweep-controls">
         <select value={videoContents} onChange={(e) => setVideoContents(e.target.value)} disabled={recording} aria-label="Video contents">

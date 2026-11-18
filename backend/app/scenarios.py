@@ -1,5 +1,5 @@
 """
-The four scenario modes, as pure functions that return plots + diagnostics.
+The scenario modes, as pure functions that return plots + diagnostics.
 """
 
 import numpy as np
@@ -21,7 +21,7 @@ from .ssp import profile_for_plot
 
 # Bathymetry, environment, Bellhop, reading TL, plotting.
 STEPS_PER_RUN = 5
-# A sweep's single run: bathymetry, environment, Bellhop, reading TL; then one plot per depth.
+# A depth sweep's single run: bathymetry, environment, Bellhop, reading TL; then one plot per depth.
 SWEEP_SETUP_STEPS = 4
 
 
@@ -36,20 +36,31 @@ def _engine_note(params):
     return f"Model: {engine.label}; {seabed}."
 
 
-def _single_run(ssp_file, x, y, bearing, raylength, source_depth, freq, progress, engine, label="", title="Bellhop - WG"):
-    """Bathymetry -> env -> Bellhop for one source position and depth."""
+def _single_run(ssp_file, x, y, bearing, raylength, source_depth, freq, progress, engine, label="", title="Bellhop - WG", sweep_grid=False):
+    """Bathymetry -> env -> Bellhop for one source position and depth.
+
+    sweep_grid uses the coarser sweep receiver grid (see SWEEP_* in environment.py).
+    """
     dist_km = raylength / 1000.0
     progress.step(f"{label}Bathymetry")
     bathy_range, bathy_depth = prepare_bathymetry(
         x, y, bearing, raylength, source_depth, engine.bathy_smooth_sigma_m
     )
     progress.step(f"{label}Environment")
+    deepest_bathy = float(np.max(bathy_depth))
+    grid = {}
+    if sweep_grid:
+        grid = {
+            "max_ranges": SWEEP_MAX_NUMBER_OF_RANGES,
+            "depth_step": sweep_receiver_depth_step(dist_km, deepest_bathy),
+        }
     env_info = write_env(
         ssp_file=ssp_file,
         freq=freq,
         source_depth=source_depth,
         dist_km=dist_km,
-        deepest_bathy=float(np.max(bathy_depth)),
+        deepest_bathy=deepest_bathy,
+        **grid,
     )
     progress.step(f"{label}Bellhop")
     tl, process = run_bellhop(progress, label, engine)
@@ -70,6 +81,21 @@ def _single_run(ssp_file, x, y, bearing, raylength, source_depth, freq, progress
 def _source_metres(params):
     """Source lat/lon -> local metres, which the bathymetry slice works in."""
     return sites.lonlat_to_local_metres(params.lon, params.lat)
+
+
+def _track(params, bearing=None, start=None):
+    """The slice as the plots' bearing inset wants it (see plots._add_bearing_inset).
+
+    bearing overrides params.bearing (compass degrees); start overrides the
+    source position with local metres (x, y).
+    """
+    lon, lat = (params.lon, params.lat) if start is None else sites.local_metres_to_lonlat(*start)
+    return {
+        "lat": float(lat),
+        "lon": float(lon),
+        "bearing": params.bearing if bearing is None else bearing,
+        "range_m": params.range_m,
+    }
 
 
 def run_standard(params, ssp_file, progress):
@@ -108,6 +134,7 @@ def run_standard(params, ssp_file, progress):
             params.source_depth,
             params.receiver_depth,
             run["dist_km"],
+            track=_track(params),
         ),
         plots.tl_slice_figure(
             tl,
@@ -117,6 +144,7 @@ def run_standard(params, ssp_file, progress):
             params.source_level,
             params.ambient_level,
             params.frequency,
+            track=_track(params),
         ),
         plots.ssp_figure(ssp_depth, ssp_speed, str(ssp_file)),
     ]
@@ -169,6 +197,7 @@ def run_ranges(params, ssp_file, progress):
                 params.source_depth,
                 params.receiver_depth,
                 run["dist_km"],
+                track=_track(params, start=(start_x, start_y)),
             )
         )
         diagnostics.append(run["diagnostics"])
@@ -215,6 +244,7 @@ def run_depths(params, ssp_file, progress):
                 source_depth,
                 params.receiver_depth,
                 run["dist_km"],
+                track=_track(params),
             )
         )
         diagnostics.append(run["diagnostics"])
@@ -225,7 +255,7 @@ def run_depths(params, ssp_file, progress):
     return {"plots": figures, "diagnostics": diagnostics, "notes": notes, "warnings": warnings}
 
 
-def run_sweep(params, ssp_file, progress):
+def run_depth_sweep(params, ssp_file, progress):
     """One Bellhop run covering many source depths, rendered as frames to step through.
 
     Every frame is a full Bellhop solution for its depth (nothing is
@@ -237,9 +267,7 @@ def run_sweep(params, ssp_file, progress):
     bearing = compass_to_math_bearing(params.bearing)
     x, y = _source_metres(params)
     dist_km = params.range_m / 1000.0
-    depths = np.round(
-        np.linspace(params.sweep_min_depth, params.sweep_max_depth, params.sweep_count), 1
-    )
+    depths = np.round(np.linspace(params.sweep.min, params.sweep.max, params.sweep.count), 1)
 
     progress.step("Bathymetry")
     bathy_range, bathy_depth = prepare_bathymetry(
@@ -304,7 +332,7 @@ def run_sweep(params, ssp_file, progress):
     for index, (depth, tl) in enumerate(zip(depths, tl_stack), start=1):
         progress.step(f"Plotting {index}/{len(depths)}")
         frames.append({
-            "depth": float(depth),
+            "value": float(depth),
             "tl": plots.transmission_loss_figure(
                 f"Bellhop - WG @ {depth:g}m",
                 tl,
@@ -314,6 +342,7 @@ def run_sweep(params, ssp_file, progress):
                 params.receiver_depth,
                 dist_km,
                 tight=False,
+                track=_track(params),
             ),
             "tl_slice": plots.tl_slice_figure(
                 tl,
@@ -325,16 +354,125 @@ def run_sweep(params, ssp_file, progress):
                 params.frequency,
                 ylim=slice_ylim,
                 tight=False,
+                track=_track(params),
             ),
         })
 
     return {
         "plots": [],
         "sweep_frames": frames,
+        "sweep_axis": "Source depth",
+        "sweep_unit": "m",
         "diagnostics": tl_diagnostics(tl_stack),
         "notes": [_engine_note(params), *env_info.notes],
         "warnings": [sweep_warning] if sweep_warning else [],
         "receiver_spacing_m": round(env_info.receiver_depth_step, 3),
+    }
+
+
+def sweep_bearings(sweep):
+    """Compass bearings for a bearing sweep, running clockwise from min to max.
+
+    max below min sweeps through north (350 -> 10). 0 -> 360 is a full circle,
+    spaced so that north is not solved twice.
+    """
+    span = (sweep.max - sweep.min) % 360
+    if span == 0:
+        bearings = sweep.min + np.linspace(0, 360, sweep.count, endpoint=False)
+    else:
+        bearings = sweep.min + np.linspace(0, span, sweep.count)
+    return np.round(bearings % 360, 1)
+
+
+def run_bearing_sweep(params, ssp_file, progress):
+    """One Bellhop run per bearing, rendered as frames to step through.
+
+    Unlike source depths, bearings cannot share a run: each one has its own
+    bathymetry slice. The runs use the sweep receiver grid (see SWEEP_* in
+    environment.py) to keep the total time down.
+    """
+    x, y = _source_metres(params)
+    bearings = sweep_bearings(params.sweep)
+
+    runs = []
+    for index, compass in enumerate(bearings, start=1):
+        run_label = f"Bearing {index}/{len(bearings)}: "
+        title = f"Bellhop - WG @ {compass:g}°"
+        run = _single_run(
+            ssp_file,
+            x,
+            y,
+            compass_to_math_bearing(float(compass)),
+            params.range_m,
+            params.source_depth,
+            params.frequency,
+            progress,
+            _engine(params),
+            run_label,
+            title=title,
+            sweep_grid=True,
+        )
+        if params.receiver_depth > run["env"].max_model_depth:
+            raise InputError(
+                f"Receiver depth ({params.receiver_depth} m) is below the deepest modelled "
+                f"receiver ({run['env'].max_model_depth:g} m) on the {compass:g}° slice."
+            )
+        runs.append(run)
+
+    # One TL axis for every slice, so stepping through bearings compares like with like.
+    slices = []
+    for run in runs:
+        row = int(round(params.receiver_depth / run["env"].receiver_depth_step))
+        row = max(0, min(row, run["tl"].shape[0] - 1))
+        slice_db = -run["tl"][row, :]
+        slices.append(slice_db[np.isfinite(slice_db)])
+    slice_db = np.concatenate(slices)
+    fom = -(params.source_level - params.ambient_level)
+    slice_ylim = (
+        min(float(np.percentile(slice_db, 0.5)), fom) - 5,
+        max(float(np.max(slice_db)), fom) + 5,
+    )
+
+    frames = []
+    for index, (compass, run) in enumerate(zip(bearings, runs), start=1):
+        progress.step(f"Plotting {index}/{len(bearings)}")
+        frames.append({
+            "value": float(compass),
+            "tl": plots.transmission_loss_figure(
+                f"Bellhop - WG @ {compass:g}°",
+                run["tl"],
+                run["bathy_range"],
+                run["bathy_depth"],
+                params.source_depth,
+                params.receiver_depth,
+                run["dist_km"],
+                tight=False,
+                track=_track(params, bearing=float(compass)),
+            ),
+            "tl_slice": plots.tl_slice_figure(
+                run["tl"],
+                params.receiver_depth,
+                run["env"].receiver_depth_step,
+                params.range_m,
+                params.source_level,
+                params.ambient_level,
+                params.frequency,
+                ylim=slice_ylim,
+                tight=False,
+                track=_track(params, bearing=float(compass)),
+            ),
+        })
+
+    # Notes repeat across bearings (same engine, same grid rules); keep each once.
+    notes = list(dict.fromkeys(note for run in runs for note in run["env"].notes))
+    return {
+        "plots": [],
+        "sweep_frames": frames,
+        "sweep_axis": "Bearing",
+        "sweep_unit": "°",
+        "diagnostics": [run["diagnostics"] for run in runs],
+        "notes": [_engine_note(params), *notes],
+        "warnings": [run["warning"] for run in runs if run["warning"]],
     }
 
 
@@ -346,16 +484,24 @@ def _with_progress(title, number_of_runs, mode):
     return run
 
 
-def _run_sweep_with_progress(params, ssp_file):
+def _run_depth_sweep_with_progress(params, ssp_file):
     """Depth sweep with a progress bar: one Bellhop run, then one plot step per depth."""
-    total_steps = SWEEP_SETUP_STEPS + params.sweep_count
-    with RunProgress(f"Depth sweep ({params.sweep_count} source depths)", total_steps) as progress:
-        return run_sweep(params, ssp_file, progress)
+    count = params.sweep.count
+    with RunProgress(f"Depth sweep ({count} source depths)", SWEEP_SETUP_STEPS + count) as progress:
+        return run_depth_sweep(params, ssp_file, progress)
+
+
+def _run_bearing_sweep_with_progress(params, ssp_file):
+    """Bearing sweep with a progress bar: a full run per bearing."""
+    count = params.sweep.count
+    with RunProgress(f"Bearing sweep ({count} bearings)", count * STEPS_PER_RUN) as progress:
+        return run_bearing_sweep(params, ssp_file, progress)
 
 
 MODES = {
     "standard": _with_progress("Standard run", 1, run_standard),
     "ranges": _with_progress("Ranges run (3 source positions)", 3, run_ranges),
     "depths": _with_progress("Depths run (3 source depths)", 3, run_depths),
-    "sweep": _run_sweep_with_progress,
+    "sweep_depth": _run_depth_sweep_with_progress,
+    "sweep_bearing": _run_bearing_sweep_with_progress,
 }
