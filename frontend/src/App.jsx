@@ -1,7 +1,42 @@
 import { useEffect, useState } from 'react'
 import { getHealth, getMap, getWaterDepth, postRun } from './api'
-import DepthSweep from './DepthSweep'
+import SweepPlayer from './SweepPlayer'
 import TableAccordion from './TableAccordion'
+
+/**
+ * The sweep scenarios. Each sweeps one quantity from min to max in count
+ * steps, and is sent to the backend as { mode, sweep: { min, max, count } }.
+ * To add a sweep, add an entry here and a matching mode in the backend
+ * (SWEEP_MODES in schemas.py, MODES in scenarios.py).
+ *
+ * replaces: the form field the sweep takes over, which is greyed out.
+ */
+const SWEEPS = {
+  sweep_depth: {
+    label: 'Depth sweep',
+    defaults: { min: 100, max: 450, count: 10 },
+    fields: {
+      min: 'Shallowest source depth (m)',
+      max: 'Deepest source depth (m)',
+      count: 'Number of depths (2-50)',
+    },
+    replaces: 'source_depth',
+    showWaterDepth: true,
+    hint: 'Bellhop solves every depth in one run, so run time grows with the number of depths. The source depth field above is not used.',
+  },
+  sweep_bearing: {
+    label: 'Bearing sweep',
+    defaults: { min: 0, max: 360, count: 12 },
+    fields: {
+      min: 'First bearing (°)',
+      max: 'Last bearing (°)',
+      count: 'Number of bearings (2-50)',
+    },
+    replaces: 'bearing',
+    showWaterDepth: false,
+    hint: 'Bellhop runs once per bearing, so this takes about as long as that many standard runs. Bearings step clockwise from first to last; 0 to 360 is a full circle. The bearing field above is not used.',
+  },
+}
 
 const DEFAULTS = {
   lat: '',
@@ -19,16 +54,15 @@ const DEFAULTS = {
   ssp_date: '20250211',
   depth_data: [],
   temperature_data: [],
-  sweep_min_depth: 100,
-  sweep_max_depth: 450,
-  sweep_count: 10,
+  // Each sweep keeps its own values, so switching scenario never mixes them up.
+  sweeps: Object.fromEntries(Object.entries(SWEEPS).map(([mode, s]) => [mode, { ...s.defaults }])),
 }
 
 const MODES = [
   { value: 'standard', label: 'Standard' },
   { value: 'ranges', label: 'Tactical (range)' },
   { value: 'depths', label: 'Tactical (depth)' },
-  { value: 'sweep', label: 'Depth sweep' },
+  ...Object.entries(SWEEPS).map(([value, { label }]) => ({ value, label })),
 ]
 
 const NUMERIC_FIELDS = [
@@ -38,12 +72,6 @@ const NUMERIC_FIELDS = [
   ['source_level', 'Source level (dB)'],
   ['ambient_level', 'Ambient level (dB)'],
   ['range_m', 'Range (m)'],
-]
-
-const SWEEP_FIELDS = [
-  ['sweep_min_depth', 'Shallowest source depth (m)'],
-  ['sweep_max_depth', 'Deepest source depth (m)'],
-  ['sweep_count', 'Number of depths (2-50)'],
 ]
 
 /** Debounce a value so the map preview doesn't refetch on every keystroke. */
@@ -158,14 +186,29 @@ export default function App() {
     }
   }, [sourcePoint, backendError])
 
+  // Keep the depth sweep above the seabed at the source.
   useEffect(() => {
-    if (waterDepth.status === 'ready' && Number(form.sweep_max_depth) >= waterDepth.value) {
-      setForm((prev) => ({ ...prev, sweep_max_depth: waterDepth.value - 1 }))
+    if (waterDepth.status === 'ready' && Number(form.sweeps.sweep_depth.max) >= waterDepth.value) {
+      setForm((prev) => ({
+        ...prev,
+        sweeps: { ...prev.sweeps, sweep_depth: { ...prev.sweeps.sweep_depth, max: waterDepth.value - 1 } },
+      }))
     }
   }, [waterDepth])
 
+  // The selected sweep's entry in SWEEPS, or undefined for the other scenarios.
+  const sweep = SWEEPS[form.mode]
+
   function update(key, value) {
     setForm((prev) => ({ ...prev, [key]: value }))
+  }
+
+  /** Edit one value (min, max or count) of the selected sweep. */
+  function updateSweep(key, value) {
+    setForm((prev) => ({
+      ...prev,
+      sweeps: { ...prev.sweeps, [prev.mode]: { ...prev.sweeps[prev.mode], [key]: value } },
+    }))
   }
 
   /** Turn a click on the map <img> into a lat/lon, using the pixel and data bounds returned by the backend. */
@@ -198,10 +241,13 @@ export default function App() {
     setError(null)
     setResult(null)
 
-    const payload = { ...form }
-    const numericKeys = [...NUMERIC_FIELDS, ...SWEEP_FIELDS].map((f) => f[0])
-    for (const key of ['lat', 'lon', 'bearing', ...numericKeys]) {
+    const { sweeps, ...payload } = form
+    for (const key of ['lat', 'lon', 'bearing', ...NUMERIC_FIELDS.map((f) => f[0])]) {
       payload[key] = Number(payload[key])
+    }
+    if (sweep) {
+      const { min, max, count } = sweeps[form.mode]
+      payload.sweep = { min: Number(min), max: Number(max), count: Number(count) }
     }
 
     try {
@@ -271,7 +317,8 @@ export default function App() {
           <input
             value={form.bearing}
             onChange={(e) => update('bearing', e.target.value)}
-            required
+            disabled={sweep?.replaces === 'bearing'}
+            required={sweep?.replaces !== 'bearing'}
           />
         </label>
 
@@ -280,7 +327,11 @@ export default function App() {
         {NUMERIC_FIELDS.map(([key, label]) => (
           <label key={key}>
             {label}
-            <input value={form[key]} onChange={(e) => update(key, e.target.value)} />
+            <input
+              value={form[key]}
+              onChange={(e) => update(key, e.target.value)}
+              disabled={sweep?.replaces === key}
+            />
           </label>
         ))}
 
@@ -330,32 +381,33 @@ export default function App() {
           ))}
         </fieldset>
 
-        {form.mode === 'sweep' && (
+        {sweep && (
           <>
-            <p className="hint">
-              {{
-                idle: 'Place the source to see the water depth there.',
-                loading: 'Looking up water depth at the source…',
-                ready: `Water depth at the source: ${waterDepth.value} m`,
-                outside: 'The source is outside the bathymetry grid.',
-                error: 'Could not look up the water depth at the source.',
-              }[waterDepth.status]}
-            </p>
-            {waterDepth.status === 'ready' && Number(form.sweep_max_depth) >= waterDepth.value && (
-              <p className="warning">
-                The deepest source depth must be shallower than {waterDepth.value} m.
-              </p>
+            {sweep.showWaterDepth && (
+              <>
+                <p className="hint">
+                  {{
+                    idle: 'Place the source to see the water depth there.',
+                    loading: 'Looking up water depth at the source…',
+                    ready: `Water depth at the source: ${waterDepth.value} m`,
+                    outside: 'The source is outside the bathymetry grid.',
+                    error: 'Could not look up the water depth at the source.',
+                  }[waterDepth.status]}
+                </p>
+                {waterDepth.status === 'ready' && Number(form.sweeps.sweep_depth.max) >= waterDepth.value && (
+                  <p className="warning">
+                    The deepest source depth must be shallower than {waterDepth.value} m.
+                  </p>
+                )}
+              </>
             )}
-            {SWEEP_FIELDS.map(([key, label]) => (
+            {Object.entries(sweep.fields).map(([key, label]) => (
               <label key={key}>
                 {label}
-                <input value={form[key]} onChange={(e) => update(key, e.target.value)} />
+                <input value={form.sweeps[form.mode][key]} onChange={(e) => updateSweep(key, e.target.value)} />
               </label>
             ))}
-            <p className="hint">
-              Bellhop solves every depth in one run, so run time grows with the number of depths.
-              The source depth field above is not used.
-            </p>
+            <p className="hint">{sweep.hint}</p>
           </>
         )}
 
@@ -421,7 +473,9 @@ export default function App() {
           </div>
         )}
 
-        {result?.sweep_frames?.length > 0 && <DepthSweep frames={result.sweep_frames} />}
+        {result?.sweep_frames?.length > 0 && (
+          <SweepPlayer frames={result.sweep_frames} axis={result.sweep_axis} unit={result.sweep_unit} />
+        )}
 
         {result?.plots?.map((figure) => (
           <figure key={figure.title}>

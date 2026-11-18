@@ -23,9 +23,10 @@ RAY_STEP = 0             # 0 = let Bellhop choose
 MAX_NUMBER_OF_RANGES = 2001     # 1 m spacing up to 2 km, coarser beyond
 RECEIVER_DEPTH_STEP_M = 10.0    # target receiver depth spacing
 
-# Depth sweep grid. A sweep solves every source depth in one run, so its cost
-# is (number of depths) x (the cost of one run); a coarser grid keeps a
-# 10-depth sweep to a few minutes. The sweep's plots are ~1000 px wide, so
+# Sweep grid, shared by the depth and bearing sweeps. A sweep costs (number of
+# values) x (the cost of one run), whether Bellhop solves them in one run
+# (depths) or one run each (bearings); a coarser grid keeps a 10-value sweep
+# to a few minutes. The sweep's plots are ~1000 px wide, so
 # finer range spacing than this would not be visible anyway.
 SWEEP_MAX_NUMBER_OF_RANGES = 1001
 SWEEP_RECEIVER_DEPTH_STEP_M = 20.0
@@ -38,7 +39,7 @@ SWEEP_FINE_RECEIVER_DEPTHS = 501
 
 
 def sweep_receiver_depth_step(dist_km, deepest_bathy):
-    """Receiver depth spacing for a depth sweep: fine for short ranges, coarse beyond."""
+    """Receiver depth spacing for a sweep: fine for short ranges, coarse beyond."""
     if dist_km * 1000.0 > SWEEP_FINE_MAX_RANGE_M:
         return SWEEP_RECEIVER_DEPTH_STEP_M
     max_model_depth = float(np.ceil(deepest_bathy + 1.0))

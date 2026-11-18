@@ -311,7 +311,7 @@ def main():
     # Keep every point while diagnosing any missing-data issues.
     processed_df = process_bathymetry(
         combined_df,
-        sample_step=20,
+        sample_step=1,
     )
     longitude_counts = pd.cut(
         combined_df["Long"],

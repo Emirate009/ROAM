@@ -11,6 +11,9 @@ matplotlib.use("Agg")  # no GUI backend on a server
 
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
+from matplotlib.colors import Normalize  # noqa: E402
+from matplotlib.patches import Ellipse  # noqa: E402
+from matplotlib.tri import Triangulation  # noqa: E402
 from shapely import MultiPoint, concave_hull  # noqa: E402
 
 from . import sites  # noqa: E402
@@ -39,7 +42,105 @@ def _encode(fig, title, tight=True):
     return {"title": title, "image": f"data:image/png;base64,{encoded}"}
 
 
-def transmission_loss_figure(title, tl, bathy_range, bathy_depth, source_depth, receiver_depth, dist_km, tight=True):
+# The source cross and bearing line, drawn the same way on the overview map
+# and on the range plots' bearing inset.
+SOURCE_STYLE = {"marker": "+", "mew": 2, "color": "red"}
+BEARING_LINE_STYLE = {"color": "red", "alpha": 0.6, "linestyle": "dashed", "lw": 2}
+
+
+@lru_cache(maxsize=1)
+def _map_bathymetry():
+    """The overview map's bathymetry: (triangulation in lon/lat, depths, colour scale).
+
+    Shared by the overview map and the range plots' bearing inset, so a spot
+    on the seabed is the same colour in both.
+    """
+    lon_lims, lat_lims = _map_extent()
+    frame = load_grid_frame()
+    # Keep a little grid beyond the axes so the triangulation reaches the edges.
+    frame = frame[
+        (frame["Long"] > lon_lims[0] - MAP_PAD_LON / 2)
+        & (frame["Long"] < lon_lims[1] + MAP_PAD_LON / 2)
+        & (frame["Lat"] > lat_lims[0] - MAP_PAD_LAT / 2)
+        & (frame["Lat"] < lat_lims[1] + MAP_PAD_LAT / 2)
+    ]
+    depth = frame["Depth"].to_numpy()
+    triangulation = Triangulation(frame["Long"].to_numpy(), frame["Lat"].to_numpy())
+    return triangulation, depth, Normalize(float(depth.min()), float(depth.max()))
+
+
+def _map_aspect():
+    """Axes aspect giving equal ground distance per degree at the map's mid-latitude."""
+    _lon_lims, lat_lims = _map_extent()
+    return 1 / np.cos(np.radians(np.mean(lat_lims)))
+
+
+def _add_bearing_inset(ax, track):
+    """Draw a small top-down view of the slice in the top-right corner of a range plot.
+
+    track is {"lat", "lon", "bearing", "range_m"}: the slice's start, compass
+    bearing and length. The inset is a cut-out of the overview map centred on
+    the source, north up, with the same bathymetry colours, source cross and
+    bearing line; the line reaches most of the way to its rim.
+    """
+    lat, lon = track["lat"], track["lon"]
+    x, y = sites.lonlat_to_local_metres(lon, lat)
+    end_x, end_y, _ = calculate_terminus_points(
+        x, y, 90.0 - track["bearing"], track["range_m"], "PCS"
+    )
+    end_lon, end_lat = sites.local_metres_to_lonlat(end_x, end_y)
+
+    # Work in units of the bearing line's length, in degrees of latitude and
+    # of longitude, so the disc is round on the page and the line fits in it.
+    aspect = _map_aspect()
+    unit_lat = float(np.hypot((end_lon - lon) / aspect, end_lat - lat)) or 1e-6
+    unit_lon = unit_lat * aspect
+    rim = 1.12  # disc radius
+    half_width = 1.2
+
+    # zorder: above the plot's own lines, so they do not run across the inset.
+    inset = ax.inset_axes([0.895, 0.75, 0.1, 0.24], zorder=10)
+    inset.set_xlim(lon - half_width * unit_lon, lon + half_width * unit_lon)
+    # Extra room below the disc for the caption.
+    inset.set_ylim(lat - 1.52 * unit_lat, lat + half_width * unit_lat)
+    inset.set_aspect(aspect)
+    inset.axis("off")
+
+    disc = Ellipse(
+        (lon, lat), 2 * rim * unit_lon, 2 * rim * unit_lat,
+        facecolor="white", edgecolor="0.3", linewidth=0.8,
+    )
+    inset.add_patch(disc)
+
+    # Only the triangles near the disc: the same triangles as the map, so the
+    # same colours, without drawing the whole grid on every plot.
+    triangulation, depth, norm = _map_bathymetry()
+    corners_lon = triangulation.x[triangulation.triangles]
+    corners_lat = triangulation.y[triangulation.triangles]
+    near = (
+        (corners_lon.max(axis=1) > lon - rim * unit_lon)
+        & (corners_lon.min(axis=1) < lon + rim * unit_lon)
+        & (corners_lat.max(axis=1) > lat - rim * unit_lat)
+        & (corners_lat.min(axis=1) < lat + rim * unit_lat)
+    )
+    if near.any():
+        seabed = inset.tripcolor(
+            triangulation.x, triangulation.y, triangulation.triangles[near], depth,
+            cmap="Blues", norm=norm, shading="flat",
+        )
+        seabed.set_clip_path(disc)
+
+    inset.plot([lon, end_lon], [lat, end_lat], **BEARING_LINE_STYLE)
+    inset.plot([lon], [lat], markersize=10, **SOURCE_STYLE)
+    inset.text(
+        0.5, 0.11, f"Bearing {track['bearing']:g}°", transform=inset.transAxes,
+        ha="center", va="top", fontsize=7,
+        bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.85, "pad": 1},
+    )
+
+
+def transmission_loss_figure(title, tl, bathy_range, bathy_depth, source_depth, receiver_depth, dist_km, tight=True, track=None):
+    """TL heatmap over range and depth. track adds a top-down inset of the slice (see _add_bearing_inset)."""
     fig, ax = plt.subplots(figsize=(12, 6))
 
     deepest_model_depth = int(np.ceil(max(bathy_depth) + 1))
@@ -63,6 +164,8 @@ def transmission_loss_figure(title, tl, bathy_range, bathy_depth, source_depth, 
     ax.set_ylabel("Depth (m)")
     ax.set_title(title)
     ax.legend(loc="lower right")
+    if track is not None:
+        _add_bearing_inset(ax, track)
 
     if not tight:
         fig.tight_layout()
@@ -79,10 +182,11 @@ def ssp_figure(ssp_depth, ssp_speed, label):
     return _encode(fig, f"SSP: {label}")
 
 
-def tl_slice_figure(tl, receiver_depth, receiver_depth_step, raylength_m, source_level, ambient_level, frequency, ylim=None, tight=True):
+def tl_slice_figure(tl, receiver_depth, receiver_depth_step, raylength_m, source_level, ambient_level, frequency, ylim=None, tight=True, track=None):
     """TL versus range at one receiver depth, with the figure-of-merit line.
 
-    ylim fixes the TL axis, so a depth sweep's slices share one scale.
+    ylim fixes the TL axis, so a sweep's slices share one scale. track adds a
+    top-down inset of the slice (see _add_bearing_inset).
     """
     row = int(round(receiver_depth / receiver_depth_step))
     row = max(0, min(row, tl.shape[0] - 1))
@@ -171,21 +275,14 @@ def overview_map_figure(lat=None, lon=None, bearing=None, raylength=None):
     matches the slice the model actually uses.
     """
     lon_lims, lat_lims = _map_extent()
-    frame = load_grid_frame()
-    # Keep a little grid beyond the axes so the triangulation reaches the edges.
-    frame = frame[
-        (frame["Long"] > lon_lims[0] - MAP_PAD_LON / 2)
-        & (frame["Long"] < lon_lims[1] + MAP_PAD_LON / 2)
-        & (frame["Lat"] > lat_lims[0] - MAP_PAD_LAT / 2)
-        & (frame["Lat"] < lat_lims[1] + MAP_PAD_LAT / 2)
-    ]
+    triangulation, depth, norm = _map_bathymetry()
 
     fig, ax = plt.subplots(figsize=(10, 8), dpi=DPI)
     ax.set_xlim(*lon_lims)
     ax.set_ylim(*lat_lims)
     ax.set_autoscale_on(False)
 
-    tpc = ax.tripcolor(frame["Long"], frame["Lat"], frame["Depth"], cmap="Blues", shading="flat")
+    tpc = ax.tripcolor(triangulation, depth, cmap="Blues", norm=norm, shading="flat")
 
     boundary_lon, boundary_lat = _land_boundary()
     ax.plot(boundary_lon, boundary_lat, color="black", lw=0.5)
@@ -197,25 +294,17 @@ def overview_map_figure(lat=None, lon=None, bearing=None, raylength=None):
     ax.plot(sites.BOUNDARY_LON, sites.BOUNDARY_LAT, lw=1, color="red")
 
     if lat is not None and lon is not None:
-        ax.plot([lon], [lat], marker="+", markersize=15, mew=2, color="red")
+        ax.plot([lon], [lat], markersize=15, **SOURCE_STYLE)
         if bearing is not None and raylength:
             x, y = sites.lonlat_to_local_metres(lon, lat)
             end_x, end_y, _ = calculate_terminus_points(x, y, bearing, raylength, "PCS")
             end_lon, end_lat = sites.local_metres_to_lonlat(end_x, end_y)
-            ax.plot(
-                [lon, end_lon],
-                [lat, end_lat],
-                color="red",
-                alpha=0.6,
-                linestyle="dashed",
-                lw=2,
-            )
+            ax.plot([lon, end_lon], [lat, end_lat], **BEARING_LINE_STYLE)
 
     ax.set_xlabel("Longitude (°)")
     ax.set_ylabel("Latitude (°)")
     ax.set_title("WCFA Acoustic Modelling")
-    # Equal ground distance per degree at the map's mid-latitude.
-    ax.set_aspect(1 / np.cos(np.radians(np.mean(lat_lims))), adjustable="box")
+    ax.set_aspect(_map_aspect(), adjustable="box")
 
     fig.tight_layout()
     fig.canvas.draw()

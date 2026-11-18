@@ -1,8 +1,8 @@
 /**
- * Export a depth sweep as a video, entirely in the browser: each frame's PNGs
+ * Export a sweep as a video, entirely in the browser: each frame's PNGs
  * are drawn onto a canvas, then turned into video.
  *
- * MP4 (H.264) is made with WebCodecs via Mediabunny: every depth is encoded
+ * MP4 (H.264) is made with WebCodecs via Mediabunny: every frame is encoded
  * with an exact timestamp and duration, so the video doesn't depend on timers,
  * runs faster than real time and keeps working if the tab is hidden. Browsers
  * without an H.264 encoder fall back to MediaRecorder, which records the
@@ -42,14 +42,14 @@ async function loadImage(src) {
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const even = (n) => Math.ceil(n / 2) * 2 // H.264 needs even dimensions
 
-/** One sample per depth, each lasting exactly frameMs. */
+/** One sample per sweep frame, each lasting exactly frameMs. */
 async function encodeMp4(canvas, images, draw, frameMs, onProgress) {
   const output = new Output({
     format: new Mp4OutputFormat({ fastStart: 'in-memory' }), // moov first, so players open it straight away
     target: new BufferTarget(),
   })
   const seconds = frameMs / 1000
-  // A key frame per depth, so scrubbing lands on any depth instantly.
+  // A key frame per sweep frame, so scrubbing lands on any of them instantly.
   const source = new CanvasSource(canvas, { codec: 'avc', quality: QUALITY_HIGH, keyFrameInterval: 0 })
   output.addVideoTrack(source, { frameRate: 1 / seconds })
   await output.start()
@@ -72,7 +72,7 @@ async function recordInRealTime(canvas, images, draw, frameMs, onProgress, mimeT
 
   // The stream only emits a video frame when the canvas is redrawn, and each
   // frame lasts until the next one, so redraw at the capture rate to hold
-  // every depth, the last included, for its full frameMs.
+  // every image, the last included, for its full frameMs.
   async function hold(image, ms) {
     const end = performance.now() + ms
     for (let left = ms; left > 0; left = end - performance.now()) {
@@ -99,12 +99,13 @@ async function recordInRealTime(canvas, images, draw, frameMs, onProgress, mimeT
 
 /**
  * frames: the sweep frames, in play order. frameMs: how long each one shows.
- * contents: one of VIDEO_CONTENTS. Resolves to { blob, extension }.
+ * contents: one of VIDEO_CONTENTS. caption: frame value -> the text drawn
+ * above it. Resolves to { blob, extension }.
  */
-export async function recordSweepVideo(frames, { frameMs, contents, onProgress }) {
+export async function recordSweepVideo(frames, { frameMs, contents, caption, onProgress }) {
   const images = await Promise.all(
     frames.map(async (f) => ({
-      depth: f.depth,
+      caption: caption(f.value),
       panels: [
         contents !== 'slice' && (await loadImage(f.tl.image)),
         contents !== 'tl' && (await loadImage(f.tl_slice.image)),
@@ -119,14 +120,14 @@ export async function recordSweepVideo(frames, { frameMs, contents, onProgress }
   canvas.height = even(CAPTION_HEIGHT + panelSizes.reduce((sum, [, h]) => sum + h, 0))
   const ctx = canvas.getContext('2d')
 
-  function draw({ depth, panels }) {
+  function draw({ caption, panels }) {
     ctx.fillStyle = '#fff'
     ctx.fillRect(0, 0, canvas.width, canvas.height)
     ctx.fillStyle = '#000'
     ctx.font = '600 28px system-ui, sans-serif'
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
-    ctx.fillText(`Source depth ${depth} m`, canvas.width / 2, CAPTION_HEIGHT / 2)
+    ctx.fillText(caption, canvas.width / 2, CAPTION_HEIGHT / 2)
     let y = CAPTION_HEIGHT
     for (const panel of panels) {
       ctx.drawImage(panel, Math.round((canvas.width - panel.naturalWidth) / 2), y)
