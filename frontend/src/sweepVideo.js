@@ -1,5 +1,5 @@
 /**
- * Export a sweep as a video, entirely in the browser: each frame's PNGs
+ * Export a sweep as a video, entirely in the browser: each frame's images
  * are drawn onto a canvas, then turned into video.
  *
  * MP4 (H.264) is made with WebCodecs via Mediabunny: every frame is encoded

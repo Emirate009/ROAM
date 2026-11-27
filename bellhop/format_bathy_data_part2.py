@@ -14,6 +14,12 @@ INPUT_FILES = {
 
 OUTPUT_FILE = "bellhop/grid_150m_WCFR.txt"
 
+# Origin of the local x/y metres: the model origin, ORIGIN_LON / ORIGIN_LAT in
+# backend/app/config.py, so x/y here match the backend's local metres. (The
+# backend works x/y out from Lat/Long itself and ignores these columns.)
+ORIGIN_LON = -128.0
+ORIGIN_LAT = 48.0
+
 
 def dms_to_decimal(dms):
     """
@@ -156,7 +162,7 @@ def keep_upper_left_quarter(df):
 def add_local_coordinates(df):
     """
     Convert WGS84 longitude/latitude coordinates to UTM Zone 9N,
-    then move the origin to the lower-left corner.
+    then move the origin to the model origin (ORIGIN_LON, ORIGIN_LAT).
     """
     transformer = Transformer.from_crs(
         "EPSG:4326",
@@ -174,9 +180,12 @@ def add_local_coordinates(df):
     df["x_utm"] = np.asarray(x_utm)
     df["y_utm"] = np.asarray(y_utm)
 
-    # Make the bottom-left corner the local origin.
-    df["x"] = df["x_utm"] - df["x_utm"].min()
-    df["y"] = df["y_utm"] - df["y_utm"].min()
+    # Measure from the model origin, not the data's own bottom-left corner:
+    # that corner depends on which tiles are loaded, and it put x/y ~2.9 km
+    # off the backend's local metres.
+    origin_x, origin_y = transformer.transform(ORIGIN_LON, ORIGIN_LAT)
+    df["x"] = df["x_utm"] - origin_x
+    df["y"] = df["y_utm"] - origin_y
 
     return df
 

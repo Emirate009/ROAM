@@ -1,4 +1,4 @@
-"""WG acoustic ranging backend.
+"""WCFA acoustic ranging backend.
 
 `bellhop.readshd` and `ocean_navigator_api_script_csv` live in the original data
 tree rather than being installed packages, so make that tree importable here,

@@ -1,4 +1,4 @@
-# WG Acoustic Ranging
+# WCFA Acoustic Ranging
 
 A web application for modelling underwater acoustic propagation with the
 Bellhop ray-tracing model. Choose a source position on a bathymetry map, set the
