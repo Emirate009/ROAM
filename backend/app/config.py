@@ -17,6 +17,17 @@ BELLHOP_DIR = Path(os.environ.get("WG_BELLHOP_DIR", DATA_ROOT / "bellhop"))
 SSP_DIR = Path(os.environ.get("WG_SSP_DIR", DATA_ROOT / "ssp" / "ctd"))
 
 GRID_FILE = Path(os.environ.get("WG_GRID_FILE", BELLHOP_DIR / "grid_150m_WCFR.txt"))
+
+# Colour table the frontend's map tiles are built from (gdaldem color-relief
+# format, "elevation R G B" per line). The range plots' bearing inset colours
+# the model grid with it, so the seabed looks the same on the map and in the
+# inset. Lives in the repo, not the data tree, so it ignores WG_DATA_ROOT.
+BATHY_COLORS_FILE = Path(
+    os.environ.get(
+        "WG_BATHY_COLORS_FILE",
+        Path(__file__).resolve().parents[2] / "roam_bathymetry" / "colors" / "bathymetry_colors.txt",
+    )
+)
 BELLHOP_EXE = Path(os.environ.get("WG_BELLHOP_EXE", BELLHOP_DIR / "bellhop.exe"))
 
 # Bellhop reads/writes these fixed filenames inside BELLHOP_DIR.

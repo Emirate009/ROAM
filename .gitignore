@@ -31,5 +31,12 @@ bellhop/WG_*
 
 bellhop/WG*
 
+# Tiles 
+roam_bathymetry/tiles/
+frontend/public/tiles/wcfa/
+
+# Reference
+recovered-staged-2026-11-25/
+
 # macOS
 .DS_Store

@@ -36,7 +36,7 @@ def _engine_note(params):
     return f"Model: {engine.label}; {seabed}."
 
 
-def _single_run(ssp_file, x, y, bearing, raylength, source_depth, freq, progress, engine, label="", title="Bellhop - WG", sweep_grid=False):
+def _single_run(ssp_file, x, y, bearing, raylength, source_depth, freq, progress, engine, label="", title="Bellhop - WCFA", sweep_grid=False):
     """Bathymetry -> env -> Bellhop for one source position and depth.
 
     sweep_grid uses the coarser sweep receiver grid (see SWEEP_* in environment.py).
@@ -127,7 +127,7 @@ def run_standard(params, ssp_file, progress):
 
     figures = [
         plots.transmission_loss_figure(
-            "Bellhop - WG",
+            "Bellhop - WCFA",
             tl,
             run["bathy_range"],
             run["bathy_depth"],
@@ -197,12 +197,12 @@ def run_ranges(params, ssp_file, progress):
             progress,
             _engine(params),
             run_label,
-            title=f"Bellhop - WG{label}",
+            title=f"Bellhop - WCFA{label}",
         )
         progress.step(f"{run_label}Plotting")
         figures.append(
             plots.transmission_loss_figure(
-                f"Bellhop - WG{label}",
+                f"Bellhop - WCFA{label}",
                 run["tl"],
                 run["bathy_range"],
                 run["bathy_depth"],
@@ -245,12 +245,12 @@ def run_depths(params, ssp_file, progress):
             progress,
             _engine(params),
             run_label,
-            title=f"Bellhop - WG @ {source_depth}m",
+            title=f"Bellhop - WCFA | Source Depth: {source_depth}m | Frequency: {params.frequency}Hz",
         )
         progress.step(f"{run_label}Plotting")
         figures.append(
             plots.transmission_loss_figure(
-                f"Bellhop - WG @ {source_depth}m",
+                f"Bellhop - WCFA | Source Depth: {source_depth}m | Frequency: {params.frequency}Hz",
                 run["tl"],
                 run["bathy_range"],
                 run["bathy_depth"],
@@ -348,7 +348,7 @@ def run_depth_sweep(params, ssp_file, progress):
         frames.append({
             "value": float(depth),
             "tl": plots.transmission_loss_figure(
-                f"Bellhop - WG @ {depth:g}m",
+                f"Bellhop - WCFA | Source Depth: {depth:g}m | Frequency: {params.frequency}Hz",
                 tl,
                 bathy_range,
                 bathy_depth,
@@ -413,7 +413,7 @@ def run_bearing_sweep(params, ssp_file, progress):
     runs = []
     for index, compass in enumerate(bearings, start=1):
         run_label = f"Bearing {index}/{len(bearings)}: "
-        title = f"Bellhop - WG @ {compass:g}°"
+        title = f"Bellhop - WCFA | Bearing: {compass:g}° | Frequency: {params.frequency}Hz"
         run = _single_run(
             ssp_file,
             x,
@@ -455,7 +455,7 @@ def run_bearing_sweep(params, ssp_file, progress):
         frames.append({
             "value": float(compass),
             "tl": plots.transmission_loss_figure(
-                f"Bellhop - WG @ {compass:g}°",
+                f"Bellhop - WCFA | Bearing: {compass:g}° | Frequency: {params.frequency}Hz",
                 run["tl"],
                 run["bathy_range"],
                 run["bathy_depth"],

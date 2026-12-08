@@ -1,8 +1,10 @@
-"""All matplotlib figures, rendered headlessly to base64 PNG.
+"""All matplotlib figures, rendered headlessly to base64 WebP (lossless).
 """
 
 import base64
 import io
+import logging
+import threading
 from functools import lru_cache
 
 import matplotlib
@@ -11,15 +13,19 @@ matplotlib.use("Agg")  # no GUI backend on a server
 
 import matplotlib.pyplot as plt  # noqa: E402
 import numpy as np  # noqa: E402
-from matplotlib.colors import Normalize  # noqa: E402
+from matplotlib.backends.backend_agg import FigureCanvasAgg  # noqa: E402
+from matplotlib.colors import ListedColormap, Normalize  # noqa: E402
+from matplotlib.figure import Figure  # noqa: E402
 from matplotlib.patches import Ellipse  # noqa: E402
 from matplotlib.tri import Triangulation  # noqa: E402
 from shapely import MultiPoint, concave_hull  # noqa: E402
 
-from . import sites  # noqa: E402
+from . import config, sites  # noqa: E402
 from .bathymetry import load_grid_frame  # noqa: E402
 from .geometry import calculate_terminus_points  # noqa: E402
 from scipy.ndimage import uniform_filter1d
+
+logger = logging.getLogger(__name__)
 
 DPI = 110
 
@@ -40,22 +46,34 @@ def range_text(metres, unit="m"):
     return f"{metres / per_unit:.{decimals}f} {label}"
 
 
+# Every figure goes to the browser as lossless WebP, base64 in the JSON. A TL
+# frame is ~0.4 MB this way against ~1.2 MB as PNG, which matters for sweeps
+# (all frames come in one response). Lossless because the colours are the
+# data: lossy WebP halves colour resolution, which moved a quarter of a TL
+# field's pixels by more than 1 dB even at quality 100. method=1/quality=50
+# is the speed/size sweet spot: ~0.12 s a TL frame (PNG ~0.05 s), and higher
+# efforts barely shrink it further.
+IMAGE_FORMAT = "webp"
+IMAGE_MIME = "image/webp"
+IMAGE_OPTIONS = {"lossless": True, "method": 1, "quality": 50}
+
+
 def _encode(fig, title, tight=True):
     """
     tight=False keeps the canvas at exactly figsize*dpi pixels, so a pixel
     bounding box captured before saving (see overview_map_figure) still lines
-    up with the saved PNG. bbox_inches='tight' crops after the fact and would
+    up with the saved image. bbox_inches='tight' crops after the fact and would
     invalidate that mapping.
     """
     buffer = io.BytesIO()
-    kwargs = {"format": "png", "dpi": DPI}
+    kwargs = {"format": IMAGE_FORMAT, "dpi": DPI, "pil_kwargs": dict(IMAGE_OPTIONS)}
     if tight:
         kwargs["bbox_inches"] = "tight"
     fig.savefig(buffer, **kwargs)
     plt.close(fig)
     buffer.seek(0)
     encoded = base64.b64encode(buffer.read()).decode("ascii")
-    return {"title": title, "image": f"data:image/png;base64,{encoded}"}
+    return {"title": title, "image": f"data:{IMAGE_MIME};base64,{encoded}"}
 
 
 # The source cross and bearing line, drawn the same way on the overview map
@@ -85,6 +103,146 @@ def _map_bathymetry():
     return triangulation, depth, Normalize(float(depth.min()), float(depth.max()))
 
 
+def _read_colour_table(path):
+    """
+    (elevations in metres, RGB rows in 0-1) from a gdaldem color-relief file,
+    sorted by elevation. Skips blank lines, comments and entries gdaldem allows
+    but that have no fixed elevation: 'nv' (no data) and percentages.
+    """
+    elevations, colours = [], []
+    for line in path.read_text().splitlines():
+        parts = line.replace(",", " ").split()
+        if len(parts) < 4 or parts[0].startswith("#"):
+            continue
+        try:
+            elevation = float(parts[0])
+            rgb = [float(value) / 255 for value in parts[1:4]]
+        except ValueError:
+            continue
+        elevations.append(elevation)
+        colours.append(rgb)
+    order = np.argsort(elevations)
+    return np.asarray(elevations)[order], np.asarray(colours)[order]
+
+
+def _colour_table_mtime():
+    """The colour table's modification time (None if missing), the key its caches use."""
+    try:
+        return config.BATHY_COLORS_FILE.stat().st_mtime
+    except OSError:
+        return None
+
+
+def _seabed_cmap():
+    """
+    Colormap for depths on _map_bathymetry's colour scale, using the same colour
+    table as the frontend's map tiles. Falls back to matplotlib's Blues if the
+    table is missing. Re-read whenever the file changes, so palette edits show
+    up on the next plot without restarting the server.
+    """
+    return _seabed_cmap_for(_colour_table_mtime())
+
+
+@lru_cache(maxsize=1)
+def _seabed_cmap_for(mtime):
+    if mtime is None:
+        logger.warning(
+            "Bathymetry colour table not found at %s; using Blues for the seabed.",
+            config.BATHY_COLORS_FILE,
+        )
+        return plt.get_cmap("Blues")
+
+    elevations, colours = _read_colour_table(config.BATHY_COLORS_FILE)
+    if len(elevations) < 2:
+        logger.warning(
+            "Bathymetry colour table %s has fewer than two entries; using Blues.",
+            config.BATHY_COLORS_FILE,
+        )
+        return plt.get_cmap("Blues")
+
+    # gdaldem interpolates linearly between entries. Depth is positive down,
+    # elevation positive up. 1024 steps over the grid's ~2.9 km depth range is
+    # about 3 m per step, finer than the eye can see.
+    _triangulation, _depth, norm = _map_bathymetry()
+    depths = np.linspace(norm.vmin, norm.vmax, 1024)
+    rgb = np.column_stack(
+        [np.interp(-depths, elevations, colours[:, channel]) for channel in range(3)]
+    )
+    return ListedColormap(rgb, name="map_tiles")
+
+
+# Pixel height of the cached seabed image, in degrees of latitude (~45 m);
+# pixels are square on the ground. A bearing inset is ~130 px across, so even
+# the default 5 km slice shows ~90 m per screen pixel: coarser than this.
+SEABED_IMAGE_STEP_LAT = 0.0004
+
+# The server warms the image in a background thread at startup (see main.py).
+# A plot arriving meanwhile waits for that build instead of starting another.
+_seabed_image_lock = threading.Lock()
+
+
+def _seabed_image():
+    """
+    _map_bathymetry drawn once as an RGBA image, for the bearing insets to crop.
+    Returns (pixels, (lon_min, lon_max, lat_min, lat_max)); row 0 is the
+    northern edge, and pixels outside the grid are transparent.
+
+    Drawing the grid's ~590k triangles takes ~3.5 s however small the result,
+    so drawing them into every inset made each range plot ~2.5 s slower.
+    Rebuilt when the colour table changes, like _seabed_cmap.
+    """
+    with _seabed_image_lock:
+        return _seabed_image_for(_colour_table_mtime())
+
+
+@lru_cache(maxsize=1)
+def _seabed_image_for(mtime):
+    triangulation, depth, norm = _map_bathymetry()
+    lon_min, lon_max = float(triangulation.x.min()), float(triangulation.x.max())
+    lat_min, lat_max = float(triangulation.y.min()), float(triangulation.y.max())
+    width = int(np.ceil((lon_max - lon_min) / (SEABED_IMAGE_STEP_LAT * _map_aspect())))
+    height = int(np.ceil((lat_max - lat_min) / SEABED_IMAGE_STEP_LAT))
+
+    # Not pyplot: this figure is never shown and can be drawn off the main thread.
+    fig = Figure(figsize=(width / DPI, height / DPI), dpi=DPI, facecolor="none")
+    FigureCanvasAgg(fig)
+    ax = fig.add_axes([0, 0, 1, 1])
+    ax.set_xlim(lon_min, lon_max)
+    ax.set_ylim(lat_min, lat_max)
+    ax.axis("off")
+    # Not antialiased: the edges of neighbouring triangles would otherwise
+    # leave faint see-through seams between them.
+    ax.tripcolor(
+        triangulation, depth, cmap=_seabed_cmap_for(mtime), norm=norm,
+        shading="flat", antialiased=False,
+    )
+    fig.canvas.draw()
+    pixels = np.asarray(fig.canvas.buffer_rgba()).copy()
+    return pixels, (lon_min, lon_max, lat_min, lat_max)
+
+
+def _seabed_window(lon_lims, lat_lims):
+    """
+    The part of _seabed_image covering lon_lims x lat_lims, widened to whole
+    pixels: (pixels, imshow extent), or None where they do not overlap.
+    """
+    pixels, (lon_min, lon_max, lat_min, lat_max) = _seabed_image()
+    rows, cols = pixels.shape[:2]
+    lon_step = (lon_max - lon_min) / cols
+    lat_step = (lat_max - lat_min) / rows
+    col0 = max(int(np.floor((lon_lims[0] - lon_min) / lon_step)), 0)
+    col1 = min(int(np.ceil((lon_lims[1] - lon_min) / lon_step)), cols)
+    row0 = max(int(np.floor((lat_max - lat_lims[1]) / lat_step)), 0)
+    row1 = min(int(np.ceil((lat_max - lat_lims[0]) / lat_step)), rows)
+    if col0 >= col1 or row0 >= row1:
+        return None
+    extent = [
+        lon_min + col0 * lon_step, lon_min + col1 * lon_step,
+        lat_max - row1 * lat_step, lat_max - row0 * lat_step,
+    ]
+    return pixels[row0:row1, col0:col1], extent
+
+
 def _map_aspect():
     """Axes aspect giving equal ground distance per degree at the map's mid-latitude."""
     _lon_lims, lat_lims = _map_extent()
@@ -95,9 +253,10 @@ def _add_bearing_inset(ax, track):
     """Draw a small top-down view of the slice in the top-right corner of a range plot.
 
     track is {"lat", "lon", "bearing", "range_m"}: the slice's start, compass
-    bearing and length. The inset is a cut-out of the overview map centred on
-    the source, north up, with the same bathymetry colours, source cross and
-    bearing line; the line reaches most of the way to its rim.
+    bearing and length. The inset is a cut-out of the model grid centred on the
+    source, north up, coloured with the map tiles' colour table (see
+    _seabed_cmap), with the source cross and bearing line; the line reaches
+    most of the way to its rim.
     """
     lat, lon = track["lat"], track["lon"]
     x, y = sites.lonlat_to_local_metres(lon, lat)
@@ -128,31 +287,27 @@ def _add_bearing_inset(ax, track):
     )
     inset.add_patch(disc)
 
-    # Only the triangles near the disc: the same triangles as the map, so the
-    # same colours, without drawing the whole grid on every plot.
-    triangulation, depth, norm = _map_bathymetry()
-    corners_lon = triangulation.x[triangulation.triangles]
-    corners_lat = triangulation.y[triangulation.triangles]
-    near = (
-        (corners_lon.max(axis=1) > lon - rim * unit_lon)
-        & (corners_lon.min(axis=1) < lon + rim * unit_lon)
-        & (corners_lat.max(axis=1) > lat - rim * unit_lat)
-        & (corners_lat.min(axis=1) < lat + rim * unit_lat)
+    # The disc's part of the cached seabed image: the same triangles and
+    # colours as the map, without drawing them again on every plot.
+    window = _seabed_window(
+        (lon - rim * unit_lon, lon + rim * unit_lon),
+        (lat - rim * unit_lat, lat + rim * unit_lat),
     )
-    if near.any():
-        seabed = inset.tripcolor(
-            triangulation.x, triangulation.y, triangulation.triangles[near], depth,
-            cmap="Blues", norm=norm, shading="flat",
+    if window is not None:
+        pixels, extent = window
+        # zorder: above the white disc (a patch, 1), below the lines (2).
+        seabed = inset.imshow(
+            pixels, extent=extent, origin="upper", aspect=aspect, zorder=1.5,
         )
         seabed.set_clip_path(disc)
 
     inset.plot([lon, end_lon], [lat, end_lat], **BEARING_LINE_STYLE)
     inset.plot([lon], [lat], markersize=10, **SOURCE_STYLE)
-    inset.text(
-        0.5, 0.11, f"Bearing {track['bearing']:g}°", transform=inset.transAxes,
-        ha="center", va="top", fontsize=7,
-        bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.85, "pad": 1},
-    )
+    # inset.text(
+    #     0.5, 0.11, f"Bearing {track['bearing']:g}°", transform=inset.transAxes,
+    #     ha="center", va="top", fontsize=7,
+    #     bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.85, "pad": 1},
+    # )
 
 
 def transmission_loss_figure(title, tl, bathy_range, bathy_depth, source_depth, receiver_depth, dist_km, tight=True, track=None, range_unit="m"):
@@ -166,6 +321,11 @@ def transmission_loss_figure(title, tl, bathy_range, bathy_depth, source_depth, 
     deepest_model_depth = int(np.ceil(max(bathy_depth) + 1))
     max_range = dist_km * 1000.0 / per_unit
 
+    # interpolation_stage="data" smooths the TL values before colouring them,
+    # so every pixel is a colour-map colour, i.e. a real TL value. Smoothing
+    # the colours instead (matplotlib's default here) averages neighbouring
+    # fringes into colours off the map, such as grey from red and cyan, and
+    # those many in-between colours tripled the image's size.
     image = ax.imshow(
         tl,
         vmin=40,
@@ -173,6 +333,7 @@ def transmission_loss_figure(title, tl, bathy_range, bathy_depth, source_depth, 
         cmap="jet_r",
         aspect="auto",
         extent=[0, max_range, deepest_model_depth, 0],
+        interpolation_stage="data",
     )
     ax.fill_between(np.asarray(bathy_range) / per_unit, bathy_depth, deepest_model_depth, color="0.4")
     fig.colorbar(image, ax=ax, label="Transmission loss (dB)")
@@ -258,7 +419,7 @@ def tl_slice_figure(tl, receiver_depth, receiver_depth_step, raylength_m, source
 
     ax.set_xlabel(f"Range ({unit_label})")
     ax.set_ylabel("Transmission loss (dB)")
-    ax.set_title(f"TL at {receiver_depth} metres and {frequency} Hz")
+    ax.set_title(f"TL - WCFA | Receiver Depth: {receiver_depth} metres | Frequency: {frequency} Hz")
     ax.legend(loc="lower left")
     ax.grid(alpha=0.3)
     if ylim is not None:
@@ -307,7 +468,7 @@ def overview_map_figure(lat=None, lon=None, bearing=None, raylength=None):
     ax.set_ylim(*lat_lims)
     ax.set_autoscale_on(False)
 
-    tpc = ax.tripcolor(triangulation, depth, cmap="Blues", norm=norm, shading="flat")
+    tpc = ax.tripcolor(triangulation, depth, cmap=_seabed_cmap(), norm=norm, shading="flat")
 
     boundary_lon, boundary_lat = _land_boundary()
     ax.plot(boundary_lon, boundary_lat, color="black", lw=0.5)
@@ -345,7 +506,7 @@ def overview_map_figure(lat=None, lon=None, bearing=None, raylength=None):
         "lon_min": float(xlim[0]), "lon_max": float(xlim[1]),
         "lat_min": float(ylim[0]), "lat_max": float(ylim[1]),
     }
-    # Pixel box of the plotted axes within the PNG, top-left origin (matches
+    # Pixel box of the plotted axes within the image, top-left origin (matches
     # the coordinate system a browser reports from a click on an <img>).
     result["pixel_bounds"] = {
         "left": float(axes_bbox.x0),

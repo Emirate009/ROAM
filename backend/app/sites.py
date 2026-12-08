@@ -75,6 +75,13 @@ def lonlat_to_local_metres(lon, lat):
     return float(x_utm - origin_x), float(y_utm - origin_y)
 
 
+def lonlat_array_to_local_metres(lon, lat):
+    """lonlat_to_local_metres for arrays of points: returns (x, y) arrays."""
+    x_utm, y_utm = _transformer.transform(np.asarray(lon, dtype=float), np.asarray(lat, dtype=float))
+    origin_x, origin_y = _transformer.transform(config.ORIGIN_LON, config.ORIGIN_LAT)
+    return np.asarray(x_utm) - origin_x, np.asarray(y_utm) - origin_y
+
+
 def _array_presets():
     """Array presets in lat/lon. The positions are defined in local metres above."""
     presets = []

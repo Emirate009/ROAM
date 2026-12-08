@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react'
-import { getHealth, getMap, getWaterDepth, postRun } from './api'
+import { useEffect, useState, useRef } from 'react'
+import { getHealth, getWaterDepth, postRun } from './api'
 import SweepPlayer from './SweepPlayer'
 import TableAccordion from './TableAccordion'
+
+import OpenLayersMap from "./OpenLayersMapOverview";
 
 /**
  * The sweep scenarios. Each sweeps one quantity from min to max in count
@@ -74,7 +76,7 @@ const NUMERIC_FIELDS = [
   ['range_m', 'Range (m)'],
 ]
 
-/** Debounce a value so the map preview doesn't refetch on every keystroke. */
+/** Debounce a value so backend lookups don't refetch on every keystroke. */
 function useDebounced(value, delay = 600) {
   const [debounced, setDebounced] = useState(value)
   useEffect(() => {
@@ -101,8 +103,6 @@ export default function App() {
   const [form, setForm] = useState(DEFAULTS)
   const [health, setHealth] = useState(null)
   const [backendError, setBackendError] = useState(null)
-  const [mapFigure, setMapFigure] = useState(null)
-  const [mapError, setMapError] = useState(null)
   const [result, setResult] = useState(null)
   const [error, setError] = useState(null)
   const [running, setRunning] = useState(false)
@@ -110,15 +110,6 @@ export default function App() {
   const [waterDepth, setWaterDepth] = useState({ status: 'idle', value: null })
 
   const sourcePoint = useDebounced(JSON.stringify({ lat: form.lat, lon: form.lon }))
-
-  const preview = useDebounced(
-    JSON.stringify({
-      lat: form.lat,
-      lon: form.lon,
-      bearing: form.bearing,
-      range_m: form.range_m,
-    }),
-  )
 
   // Reachability + configuration check. Failures here are shown in the UI, but do not throw an exception that would break the whole app.
   useEffect(() => {
@@ -132,37 +123,6 @@ export default function App() {
       cancelled = true
     }
   }, [])
-
-  // Redraw the survey map whenever the source position or bearing settles.
-  useEffect(() => {
-    if (backendError) return undefined
-
-    const { lat, lon, bearing, range_m } = JSON.parse(preview)
-    const params = new URLSearchParams()
-    if (lat !== '' && lon !== '') {
-      params.set('lat', lat)
-      params.set('lon', lon)
-      if (bearing !== '') params.set('bearing', bearing)
-      if (range_m !== '') params.set('range_m', range_m)
-    }
-
-    let cancelled = false
-    getMap(params)
-      .then((figure) => {
-        if (cancelled) return
-        setMapFigure(figure)
-        setMapError(null)
-      })
-      .catch((err) => {
-        if (cancelled) return
-        setMapFigure(null)
-        setMapError(err.message)
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [preview, backendError])
 
   // Look up the water depth at the source whenever its position settles.
   useEffect(() => {
@@ -211,30 +171,6 @@ export default function App() {
     }))
   }
 
-  /** Turn a click on the map <img> into a lat/lon, using the pixel and data bounds returned by the backend. */
-  function placeSourceFromClick(event) {
-    const { pixel_bounds: px, data_bounds: db } = mapFigure ?? {}
-    if (!px || !db) return
-
-    const img = event.currentTarget
-    const rect = img.getBoundingClientRect()
-    const scaleX = img.naturalWidth / rect.width
-    const scaleY = img.naturalHeight / rect.height
-    const clickX = (event.clientX - rect.left) * scaleX
-    const clickY = (event.clientY - rect.top) * scaleY
-
-    if (clickX < px.left || clickX > px.right || clickY < px.top || clickY > px.bottom) {
-      return // clicked outside the plotted axes (e.g. on the colorbar or title)
-    }
-
-    const fracX = (clickX - px.left) / (px.right - px.left)
-    const fracY = (clickY - px.top) / (px.bottom - px.top)
-    const lon = db.lon_min + fracX * (db.lon_max - db.lon_min)
-    const lat = db.lat_max - fracY * (db.lat_max - db.lat_min)
-
-    setForm((prev) => ({ ...prev, lat: lat.toFixed(5), lon: lon.toFixed(5) }))
-  }
-
   async function runScenario(event) {
     event.preventDefault()
     setRunning(true)
@@ -277,10 +213,12 @@ export default function App() {
     }))
   }
 
+
+
   return (
     <div className="layout">
       <form className="panel" onSubmit={runScenario}>
-        <h1>WG Acoustic Ranging</h1>
+        <h1>WCFA Acoustic Ranging</h1>
 
         {backendError && (
           <p className="error">
@@ -440,24 +378,24 @@ export default function App() {
       </form>
 
       <main className="results">
-        {mapError && !backendError && (
-          <p className="error">
-            <strong>Map could not be drawn</strong>
-            {'\n'}
-            {mapError}
-          </p>
-        )}
-
-        {mapFigure && (
-          <figure>
-            <img
-              className="map-image"
-              src={mapFigure.image}
-              alt="Survey area — click to place the source"
-              onClick={placeSourceFromClick}
-            />
-          </figure>
-        )}
+        {/* <BathymetryMap
+          sourceLat={form.lat}
+          sourceLon={form.lon}
+          bearing={form.bearing}
+          rangeM={form.range_m}
+          onPlaceSource={(lat, lon) =>
+            setForm((prev) => ({ ...prev, lat: lat.toFixed(5), lon: lon.toFixed(5) }))
+          }
+        /> */}
+        <OpenLayersMap
+          sourceLat={form.lat}
+          sourceLon={form.lon}
+          bearing={form.bearing}
+          rangeM={form.range_m}
+          onPlaceSource={(lat, lon) =>
+            setForm((prev) => ({ ...prev, lat: lat.toFixed(5), lon: lon.toFixed(5) }))
+          }
+        />
 
         {result?.warnings?.map((warning, i) => (
           <p key={i} className="warning">

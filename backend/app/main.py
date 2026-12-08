@@ -20,7 +20,7 @@ from .create_ssp import create_ssp
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("wg")
 
-app = FastAPI(title="WG Acoustic Ranging", version="1.0.0")
+app = FastAPI(title="WCFA Acoustic Ranging", version="1.0.0")
 
 # Vite dev server. The dev proxy makes requests same-origin, so this only
 # matters if you point the frontend at the backend directly.
@@ -91,14 +91,23 @@ def health():
     }
 
 
+def _warm_bathymetry_caches():
+    """Build the slow, cached bathymetry pieces: the water-depth interpolator
+    (~8 s), then the bearing insets' seabed image (~6 s)."""
+    try:
+        water_depth_at(0.0, 0.0)
+        plots._seabed_image()
+    except Exception:
+        # A request that needs them builds them itself and reports the error.
+        logger.exception("Warming the bathymetry caches failed")
+
+
 @app.on_event("startup")
-def warm_water_depth_lookup():
-    """Build the water-depth interpolator in the background, so the first
-    /api/water-depth call answers immediately instead of after ~1 s."""
+def warm_bathymetry_caches():
+    """Warm the bathymetry caches in the background, so the first water-depth
+    lookup, scenario run and range plot do not wait for them."""
     if config.GRID_FILE.exists():
-        threading.Thread(
-            target=water_depth_at, args=(0.0, 0.0), daemon=True
-        ).start()
+        threading.Thread(target=_warm_bathymetry_caches, daemon=True).start()
 
 
 @app.get("/api/water-depth")
