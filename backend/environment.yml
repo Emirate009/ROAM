@@ -16,6 +16,4 @@ dependencies:
   - fastapi
   - hypercorn
   - shapely
-
-  - pip:
-      - arlpy
+  - requests   

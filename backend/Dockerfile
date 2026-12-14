@@ -1,15 +1,10 @@
-# ---------------------------------------------------------------------------
-# Stage 1: compile Porter's BELLHOP (Acoustics Toolbox) for Linux
-# ---------------------------------------------------------------------------
-# Same Ubuntu release as the miniforge3 runtime image below.
 FROM ubuntu:24.04 AS bellhop-build
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends gfortran make \
     && rm -rf /var/lib/apt/lists/*
 
-# Acoustics Toolbox 2026-11-24 (GPL-3.0), vendored because oalib only hosts
-# the latest release. See third_party/acoustics-toolbox/README.md.
+# Acoustics Toolbox 2026-11-24 (GPL-3.0). See third_party/acoustics-toolbox/README.md.
 WORKDIR /src/at
 COPY third_party/acoustics-toolbox/ ./
 
@@ -24,10 +19,6 @@ RUN make -C misc    FC=gfortran FFLAGS="${AT_FFLAGS} -I../misc" libmisc.a \
     && make -C Bellhop FC=gfortran FFLAGS="${AT_FFLAGS} -I../misc" bellhop.exe \
     && install -D -m 0755 Bellhop/bellhop.exe /opt/at/bin/bellhop.exe
 
-
-# ---------------------------------------------------------------------------
-# Stage 2: the backend
-# ---------------------------------------------------------------------------
 FROM condaforge/miniforge3:26.9.4-2
 
 WORKDIR /roam
@@ -40,6 +31,10 @@ RUN conda env create -f /tmp/environment.yml \
 
 # Linux BELLHOP from stage 1 (the default "bellhop" engine)
 COPY --from=bellhop-build /opt/at/bin/bellhop.exe /opt/at/bin/bellhop.exe
+
+# Model data
+COPY bellhop/grid_150m_WCFR.txt /roam/bellhop/
+COPY ssp/ctd/ /roam/ssp/ctd/
 
 # Copy the backend source code
 COPY backend/ /roam/backend/
