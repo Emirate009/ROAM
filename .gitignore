@@ -40,3 +40,19 @@ recovered-staged-2026-11-25/
 
 # macOS
 .DS_Store
+
+# Acoustic Toolbox compiled files
+third_party/acoustics-toolbox/**/*.o
+third_party/acoustics-toolbox/**/*.mod
+third_party/acoustics-toolbox/**/*.a
+third_party/acoustics-toolbox/**/*.exe
+third_party/acoustics-toolbox/bin/
+
+# Generated bathymetry
+roam_bathymetry/output/
+
+# Diagnostic files
+backscatter_diagnosis.png
+
+# Local Claude configuration
+.claude/
