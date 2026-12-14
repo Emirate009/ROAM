@@ -86,12 +86,12 @@ function useDebounced(value, delay = 600) {
   return debounced
 }
 
-/** Which configured paths the backend could not find. */
+
+ // Which configured data paths the backend could not find.
 function missingPaths(health) {
   if (!health) return []
   const checks = [
     ['grid_file_exists', 'grid_file', 'Bathymetry grid'],
-    ['bellhop_exe_exists', 'bellhop_exe', 'Bellhop executable'],
     ['ssp_dir_exists', 'ssp_dir', 'SSP directory'],
   ]
   return checks
@@ -365,8 +365,13 @@ export default function App() {
         )}
         {form.engine === 'bellhop' && health?.porter_bellhop_exe_exists === false && (
           <p className="warning">
-            Bellhop not found at {health.porter_bellhop_exe}. Turn on Fast mode, or set WG_PORTER_BELLHOP_EXE to its
+            Bellhop not found at {health.porter_bellhop_exe}. Turn on ROAM Lite, or set WG_PORTER_BELLHOP_EXE to its
             path.
+          </p>
+        )}
+        {form.engine === 'fast' && health?.bellhop_exe_exists === false && (
+          <p className="warning">
+            bellhopcxx not found at {health.bellhop_exe}. Turn off ROAM Lite, or set WG_BELLHOP_EXE to its path.
           </p>
         )}
 
