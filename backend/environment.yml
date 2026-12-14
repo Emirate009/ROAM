@@ -1,0 +1,21 @@
+name: roam
+
+channels:
+  - conda-forge
+
+dependencies:
+  - python=3.12
+  - pip
+  - numpy
+  - pandas
+  - scipy
+  - matplotlib
+  - xarray
+  - netcdf4
+  - pyproj
+  - fastapi
+  - hypercorn
+  - shapely
+
+  - pip:
+      - arlpy
