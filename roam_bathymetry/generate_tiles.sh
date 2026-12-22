@@ -64,8 +64,21 @@ fi
 
 # Prevent mixing old and new tiles
 if [ -d "$OUTPUT_DIR" ] && [ -n "$(ls -A "$OUTPUT_DIR")" ]; then
-    echo "Error: Output directory is not empty"
-    exit 1
+    echo "Warning: Output directory is not empty."
+    echo "Directory: $OUTPUT_DIR"
+
+    read -r -p "Replace existing tiles? (y/N): " response
+
+    case "$response" in
+        [yY]|[yY][eE][sS])
+            echo "Removing existing tiles..."
+            find "$OUTPUT_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
+            ;;
+        *)
+            echo "Operation cancelled. Existing tiles preserved."
+            exit 1
+            ;;
+    esac
 fi
 
 mkdir -p "$OUTPUT_DIR"
