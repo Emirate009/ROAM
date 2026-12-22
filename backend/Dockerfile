@@ -33,8 +33,8 @@ ARG BHC_COMMIT=d28b2173c51281905963ccd6612c36015da4b623
 ARG BHC_SHA256=6fd09e0424c0020480c1e284225cca5d432c571f9dbccb9e131426b52fbb6bf6
 ARG GLM_COMMIT=6ad79aae3eb5bf809c30bf1168171e9e55857e45
 ARG GLM_SHA256=cde98d2e33f80ba155509d543860575902118204679c19a3e032410bfef3ac2e
-ADD --checksum=sha256:${BHC_SHA256} \
-    https://github.com/A-New-BellHope/bellhopcuda/archive/${BHC_COMMIT}.tar.gz /tmp/bhc.tar.gz
+COPY third_party/bellhopcuda/bhc.tar.gz /tmp/bhc.tar.gz
+RUN echo "${BHC_SHA256}  /tmp/bhc.tar.gz" | sha256sum -c -
 ADD --checksum=sha256:${GLM_SHA256} \
     https://github.com/g-truc/glm/archive/${GLM_COMMIT}.tar.gz /tmp/glm.tar.gz
 
