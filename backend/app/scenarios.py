@@ -127,7 +127,7 @@ def run_standard(params, ssp_file, progress):
 
     figures = [
         plots.transmission_loss_figure(
-            "Bellhop - WCFA",
+            f"Bellhop - WCFA | Source Depth: {params.source_depth}m | Frequency: {params.frequency}Hz",
             tl,
             run["bathy_range"],
             run["bathy_depth"],
@@ -245,16 +245,16 @@ def run_depths(params, ssp_file, progress):
             progress,
             _engine(params),
             run_label,
-            title=f"Bellhop - WCFA | Source Depth: {source_depth}m | Frequency: {params.frequency}Hz",
+            title=f"Bellhop - WCFA | Source Depth: {params.source_depth}m | Frequency: {params.frequency}Hz",
         )
         progress.step(f"{run_label}Plotting")
         figures.append(
             plots.transmission_loss_figure(
-                f"Bellhop - WCFA | Source Depth: {source_depth}m | Frequency: {params.frequency}Hz",
+                f"Bellhop - WCFA | Source Depth: {params.source_depth}m | Frequency: {params.frequency}Hz",
                 run["tl"],
                 run["bathy_range"],
                 run["bathy_depth"],
-                source_depth,
+                params.source_depth,
                 params.receiver_depth,
                 run["dist_km"],
                 track=_track(params),

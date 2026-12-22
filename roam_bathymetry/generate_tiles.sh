@@ -119,6 +119,8 @@ echo "[3/3] Generating XYZ tiles..."
     "$COLORED_TIF" \
     "$OUTPUT_DIR"
 
+chmod -R a+rX "$OUTPUT_DIR"
+
 # ==========================================
 # Summary
 # ==========================================

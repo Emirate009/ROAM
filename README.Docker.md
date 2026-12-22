@@ -20,3 +20,7 @@ docs for more detail on building and pushing.
 
 ### References
 * [Docker's Python guide](https://docs.docker.com/language/python/)
+
+### ROAM Specific Docker Tips
+
+Use 'sudo docker compose logs -f backend' to view timers and ROAM progress bar when testing Docker configs

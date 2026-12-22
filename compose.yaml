@@ -32,9 +32,6 @@ services:
     ports:
       - "8080:80"
 
-    volumes:
-      - ./frontend/public/tiles:/usr/share/nginx/html/tiles:ro
-
     depends_on:
       - backend
 
