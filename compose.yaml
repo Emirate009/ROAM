@@ -32,6 +32,9 @@ services:
     ports:
       - "8080:80"
 
+    volumes:
+      - /home/onadm/roam-auth/.htpasswd:/etc/nginx/.htpasswd:ro
+
     depends_on:
       - backend
 
