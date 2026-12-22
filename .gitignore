@@ -33,7 +33,8 @@ bellhop/WG*
 
 # Tiles 
 roam_bathymetry/tiles/
-frontend/public/tiles/wcfa/
+frontend/public/tiles/wcfa/v1
+frontend/public/tiles/wcfa/v2
 
 # Reference
 recovered-staged-2026-11-25/
